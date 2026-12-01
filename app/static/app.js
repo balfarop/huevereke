@@ -265,17 +265,177 @@ function showAgentError(message) {
   chatEl.scrollTop = chatEl.scrollHeight;
 }
 
-// Tarjeta con el reporte/menú completo (herramienta mostrar_reporte).
+// Tarjeta con el reporte/menú completo (herramienta mostrar_reporte). Si el
+// reporte trae `compras`, cada línea de la lista de compras lleva su
+// cantidad editable. Las ediciones NO se envían solas: se acumulan en la
+// tarjeta activa y viajan con la próxima respuesta (collectEdits, usado por
+// renderQuestionCard y sendMessage).
+let activeReportCard = null;
+
+function lockReportCard(card) {
+  if (!card) return;
+  card.classList.add("report-locked");
+  card.querySelectorAll(".compra-input").forEach((i) => (i.readOnly = true));
+}
+
+function isPendingQty(q) {
+  return !q.trim() || /por definir/i.test(q);
+}
+
 function showReportCard(report) {
   activeAgentDiv = null;
+  // Una versión nueva reemplaza a la anterior: la vieja ya no se edita.
+  if (activeReportCard) {
+    lockReportCard(activeReportCard);
+    activeReportCard.classList.add("report-replaced");
+  }
   const div = document.createElement("div");
   div.className = "msg agent md report-card";
+  const compras = Array.isArray(report.compras) ? report.compras : [];
+  const secciones = [
+    ["proveedor", "Lista de compras — proveedor"],
+    ["directa", "Compra directa (carnicería/súper)"],
+  ]
+    .map(([clave, titulo]) => {
+      const lineas = compras.map((c, i) => [c, i]).filter(([c]) => c.lista === clave);
+      if (!lineas.length) return "";
+      // La compra directa (carnicería/súper) no es prioridad: se muestra
+      // como texto, sin campos editables ni resaltado de pendientes.
+      if (clave === "directa") {
+        const filas = lineas
+          .map(
+            ([c]) => `
+            <div class="compra-row compra-readonly">
+              <span class="compra-name">
+                ${escapeHtml(c.insumo)}
+                ${c.se_usa_en ? `<span class="compra-uso">${escapeHtml(c.se_usa_en)}</span>` : ""}
+              </span>
+              <span class="compra-qty${isPendingQty(c.cantidad || "") ? " vacia" : ""}">${escapeHtml(isPendingQty(c.cantidad || "") ? "cantidad por definir" : c.cantidad)}</span>
+            </div>`
+          )
+          .join("");
+        return `<div class="compras-seccion"><p class="compras-titulo">${titulo}</p>${filas}</div>`;
+      }
+      const filas = lineas
+        .map(([c, i]) => {
+          const pendiente = isPendingQty(c.cantidad || "");
+          const cantidad = pendiente ? "" : c.cantidad;
+          return `
+            <div class="compra-row${pendiente ? " pending" : ""}">
+              <label class="compra-name" for="compra-${i}">
+                ${escapeHtml(c.insumo)}
+                ${c.se_usa_en ? `<span class="compra-uso">${escapeHtml(c.se_usa_en)}</span>` : ""}
+              </label>
+              <input type="text" class="compra-input" id="compra-${i}" data-i="${i}"
+                data-original="${escapeHtml(cantidad)}" value="${escapeHtml(cantidad)}"
+                placeholder="cantidad por definir" />
+            </div>`;
+        })
+        .join("");
+      return `<div class="compras-seccion"><p class="compras-titulo">${titulo}</p>${filas}</div>`;
+    })
+    .join("");
   div.innerHTML = `
     <p class="report-title">${escapeHtml(report.titulo || "Reporte")}</p>
     ${renderMarkdown(report.contenido || "")}
+    ${secciones}
+    ${secciones ? `<button type="button" class="compras-copy">Copiar para WhatsApp</button>` : ""}
+    ${secciones ? `<p class="compras-hint">Puedes ajustar las cantidades del proveedor aquí; se enviarán con tu próxima respuesta.</p>` : ""}
   `;
+  div.__compras = compras;
+  div.querySelectorAll(".compra-input").forEach((input) => {
+    input.addEventListener("input", () => {
+      const row = input.closest(".compra-row");
+      const editado = input.value.trim() !== input.dataset.original.trim();
+      row.classList.toggle("edited", editado);
+      row.classList.toggle("pending", !editado && !input.value.trim());
+    });
+  });
+  const copyBtn = div.querySelector(".compras-copy");
+  if (copyBtn) {
+    copyBtn.addEventListener("click", async () => {
+      const texto = reportAsPlainText(report, div);
+      let ok = false;
+      try {
+        await navigator.clipboard.writeText(texto);
+        ok = true;
+      } catch (e) {
+        const ta = document.createElement("textarea");
+        ta.value = texto;
+        document.body.appendChild(ta);
+        ta.select();
+        try { ok = document.execCommand("copy"); } catch (e2) { ok = false; }
+        ta.remove();
+      }
+      copyBtn.textContent = ok ? "¡Copiado!" : "No se pudo copiar";
+      setTimeout(() => (copyBtn.textContent = "Copiar para WhatsApp"), 2000);
+    });
+  }
+  activeReportCard = secciones ? div : null;
   appendToChat(div);
   chatEl.scrollTop = chatEl.scrollHeight;
+}
+
+// Texto plano del reporte para pegar en WhatsApp: el menú tal como lo mandó
+// el agente (sin markdown) y la lista del proveedor con las cantidades que
+// hay AHORA en la tarjeta (incluye lo que el usuario editó).
+function reportAsPlainText(report, card) {
+  const menu = String(report.contenido || "")
+    .replace(/[*_`]/g, "")
+    .replace(/^#+\s*/gm, "")
+    .replace(/^\s*[-•]\s+/gm, "")
+    .trim();
+  const lineas = [];
+  card.querySelectorAll(".compra-input").forEach((input) => {
+    const c = card.__compras[Number(input.dataset.i)];
+    const cantidad = input.value.trim();
+    lineas.push(`- ${c.insumo}${cantidad ? ` (${cantidad})` : ""}`);
+  });
+  return `${menu}\n\nLista de compras — proveedor:\n${lineas.join("\n")}`;
+}
+
+// Cantidades que el usuario cambió en la tarjeta activa (vacías si no hay
+// nada). Al recogerlas la tarjeta queda bloqueada: ya viajaron al agente,
+// que mostrará una versión nueva si hace falta.
+function collectEdits() {
+  const card = activeReportCard;
+  if (!card) return [];
+  const edits = [];
+  card.querySelectorAll(".compra-input").forEach((input) => {
+    const valor = input.value.trim();
+    const original = input.dataset.original.trim();
+    if (valor && valor !== original) {
+      const c = card.__compras[Number(input.dataset.i)];
+      edits.push({ insumo: c.insumo, cantidad: valor, antes: original, lista: c.lista });
+    }
+  });
+  if (card.querySelector(".compra-input")) lockReportCard(card);
+  collectedReportCard = card;
+  activeReportCard = null;
+  return edits;
+}
+
+// Si el envío falló, la tarjeta vuelve a ser editable con lo ya escrito.
+let collectedReportCard = null;
+function restoreReportCard() {
+  const card = collectedReportCard;
+  if (!card) return;
+  card.classList.remove("report-locked");
+  card.querySelectorAll(".compra-input").forEach((i) => (i.readOnly = false));
+  activeReportCard = card;
+  collectedReportCard = null;
+}
+
+// Texto equivalente de las ediciones, para cuando el usuario responde
+// escribiendo en el chat en vez de usar una tarjeta de pregunta.
+function editsAsText(edits) {
+  if (!edits.length) return "";
+  return (
+    "\n\n[Cantidades editadas por el usuario en la tarjeta de la lista de compras — son DEFINITIVAS, úsalas tal cual:]\n" +
+    edits
+      .map((e) => `- ${e.insumo} (${e.lista === "directa" ? "compra directa" : "proveedor"}): ${e.cantidad}${e.antes ? ` (antes: ${e.antes})` : ""}`)
+      .join("\n")
+  );
 }
 
 // True desde que se manda el primer mensaje de la conversación actual
@@ -465,6 +625,8 @@ async function sendMessage(message) {
   moveInputToFooter();
 
   addMessage(message, "user");
+  const editsText = editsAsText(collectEdits());
+  if (editsText) message += editsText;
   activeAgentDiv = null;
   setBusy("Pensando…");
 
@@ -613,6 +775,7 @@ function renderQuestionCard(container, questionPayload, questionId) {
       const submitEl = container.querySelector(".question-submit");
       submitEl.disabled = true;
       submitEl.textContent = "Enviando…";
+      const edits = collectEdits();
 
       // Igual que sendMessage(): mostramos el estado de una vez, al
       // responder, en vez de esperar al primer evento de la continuación.
@@ -622,7 +785,7 @@ function renderQuestionCard(container, questionPayload, questionId) {
         const resp = await fetch("/chat/answer", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ answers, question_id: questionId }),
+          body: JSON.stringify({ answers, question_id: questionId, edits }),
         });
         if (!resp.ok) {
           const errBody = await resp.json().catch(() => ({}));
@@ -658,6 +821,8 @@ function renderQuestionCard(container, questionPayload, questionId) {
         // en la interfaz aunque el backend nunca la haya recibido bien.
         submitEl.disabled = false;
         submitEl.textContent = "Responder";
+        // Las ediciones no llegaron: devolvemos la tarjeta a su estado editable.
+        if (edits.length) restoreReportCard();
         const errorEl = document.createElement("p");
         errorEl.className = "question-error";
         errorEl.textContent = `No se pudo enviar: ${err.message}. Intenta de nuevo.`;

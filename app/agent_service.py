@@ -30,7 +30,11 @@ from claude_agent_sdk import (
 
 from .agent_logging import log_message
 from .config import settings
-from .conversation_tools import build_conversation_tools_server
+from .conversation_tools import (
+    build_conversation_tools_server,
+    normalizar_compras,
+    reporte_sin_compras_editables,
+)
 from .menu_cache.sdk_tools import menu_cache_server
 from .menu_cache.sync import ensure_fresh
 from .web_context_tools import web_context_server
@@ -355,6 +359,23 @@ CHANNEL_CONTEXT = (
     "reenvío\" o \"te lo muestro\" sin que ese contenido vaya en esa "
     "misma respuesta. Una pregunta sobre el reporte o la versión sin "
     "contenido visible previo será rechazada.\n"
+    "- **Lista de compras editable:** cuando el reporte incluya la lista de "
+    "compras (proveedor y compra directa), NO la escribas dentro de "
+    "`contenido`: mándala en el parámetro `compras` de mostrar_reporte, una "
+    "línea por insumo {insumo, cantidad, lista: proveedor|directa, "
+    "se_usa_en}, con las frutas de consumo familiar incluidas como líneas "
+    "propias; `cantidad` va vacía si no hay ninguna. La tarjeta muestra cada "
+    "cantidad del proveedor en un campo que el usuario puede editar; la "
+    "compra directa se muestra solo como texto (no es prioridad: no le "
+    "pidas ni inventes cantidades para ella, déjalas vacías si el catálogo "
+    "no las tiene). Si edita alguna, sus "
+    "cambios llegan dentro de su respuesta, en un bloque \"[Cantidades "
+    "editadas por el usuario…]\": son DEFINITIVAS. Aplícalas tal cual (no las "
+    "recalcules ni las cuestiones), muestra una tarjeta nueva con ellas en "
+    "`compras` si todavía falta una confirmación, y úsalas en el reporte "
+    "final y en registrar_consumo_familiar. No le pidas que te dicte "
+    "cantidades por escrito: dile que puede editarlas en la tarjeta. Un "
+    "reporte con lista de compras en el texto y sin `compras` es rechazado.\n"
     "- Cuando esta propuesta (real o de prueba) llegue a su fin — guardado "
     "en Notion completo (paso 7) o, en modo prueba, apenas el usuario dé "
     "por cerrada la corrida — llama una sola vez a "
@@ -567,6 +588,45 @@ async def cleanup_idle_sessions() -> None:
         await close_session(sid)
 
 
+def texto_ediciones(edits) -> str:
+    """Convierte las cantidades editadas en la tarjeta de compras (lista de
+    {insumo, cantidad, antes, lista}) en un texto para el agente. Vacío si
+    no hay nada válido."""
+    if not isinstance(edits, list):
+        return ""
+    lineas = []
+    for e in edits[:200]:
+        if not isinstance(e, dict):
+            continue
+        insumo = str(e.get("insumo") or "").strip()[:120]
+        cantidad = str(e.get("cantidad") or "").strip()[:120]
+        if not insumo or not cantidad:
+            continue
+        antes = str(e.get("antes") or "").strip()[:120]
+        lista = "compra directa" if str(e.get("lista")) == "directa" else "proveedor"
+        lineas.append(f"- {insumo} ({lista}): {cantidad}" + (f" (antes: {antes})" if antes else ""))
+    if not lineas:
+        return ""
+    return (
+        "[Cantidades editadas por el usuario en la tarjeta de la lista de "
+        "compras — son DEFINITIVAS: úsalas tal cual en el reporte final y en "
+        "registrar_consumo_familiar, sin recalcularlas ni cuestionarlas]\n"
+        + "\n".join(lineas)
+    )
+
+
+def aplicar_ediciones(answers: dict, edits) -> dict:
+    """Agrega el texto de las ediciones a la primera respuesta, para que
+    viaje dentro de la propia respuesta de AskUserQuestion."""
+    extra = texto_ediciones(edits)
+    if not extra or not answers:
+        return answers
+    primera = next(iter(answers))
+    merged = dict(answers)
+    merged[primera] = f"{merged[primera]}\n\n{extra}"
+    return merged
+
+
 def submit_answer(session_id: str, question_id: str, answers: dict) -> tuple[bool, bool]:
     """
     Llamado desde POST /chat/answer cuando el usuario responde una pregunta
@@ -697,11 +757,17 @@ def _start_turn(session: ConversationSession, prefix: str) -> None:
                             # mostramos acá, en el orden real de los
                             # bloques, y no desde la herramienta.
                             args = block.input or {}
+                            if reporte_sin_compras_editables(args):
+                                # La herramienta le pide al agente que
+                                # reenvíe con `compras`; no mostramos esta
+                                # versión para no duplicar la tarjeta.
+                                continue
                             await session.event_queue.put(
                                 {
                                     "report": {
                                         "titulo": str(args.get("titulo") or "Reporte"),
                                         "contenido": str(args.get("contenido") or ""),
+                                        "compras": normalizar_compras(args.get("compras")),
                                     }
                                 }
                             )

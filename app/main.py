@@ -10,7 +10,13 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Stre
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from .agent_service import close_session, continue_reply, stream_reply, submit_answer
+from .agent_service import (
+    aplicar_ediciones,
+    close_session,
+    continue_reply,
+    stream_reply,
+    submit_answer,
+)
 from .auth import current_user_email, is_email_allowed, oauth, require_login
 from .config import settings
 from .menu_cache.sync import ensure_fresh
@@ -160,6 +166,7 @@ async def chat_answer(request: Request, user_email: str = Depends(require_login)
     if not question_id:
         return JSONResponse({"error": "Falta question_id"}, status_code=400)
 
+    answers = aplicar_ediciones(answers, body.get("edits"))
     ok, more_pending = submit_answer(session_id, question_id, answers)
     if not ok:
         return JSONResponse(

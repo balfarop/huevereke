@@ -205,6 +205,8 @@ Modo Detallado (ver "Formato de salida") — tablas markdown completas, con toda
 
 **Para pedir el visto bueno de este gate, usa `AskUserQuestion`** (ej. "¿Todo bien así?" con opciones "Sí, pasa al reporte final" / "Quiero cambiar algo") — nunca lo preguntes como texto plano al final del mensaje, aunque sea una decisión simple. El campo de texto libre de la tarjeta ya cubre cualquier ajuste puntual que quieran pedir.
 
+**Canal web — cantidades editables:** en el canal web de Huevereke, muestra este paso con `mcp__conversation__mostrar_reporte` y manda las listas de compras en su parámetro `compras` (una línea por insumo: `insumo`, `cantidad`, `lista` = `proveedor`/`directa`, `se_usa_en`; frutas de consumo familiar incluidas), sin repetirlas en `contenido`. En la tarjeta solo las cantidades del proveedor son editables; la compra directa se muestra como texto y no necesita cantidades (déjalas vacías si el catálogo no las tiene; no se las preguntes). El usuario corrige las cantidades del proveedor directamente en la tarjeta y esos cambios llegan dentro de su respuesta a la pregunta, en un bloque "[Cantidades editadas por el usuario…]". **Son definitivas**: úsalas tal cual (no las recalcules ni las cuestiones) en el reporte final y en `registrar_consumo_familiar`. No le pidas dictar cantidades por texto; si hay "cantidad por definir", déjala vacía en `compras` para que él la complete en la tarjeta.
+
 ### 6b. Generar el reporte final minimalista (segundo gate — el que realmente habilita Notion)
 
 Texto plano, sin tablas ni encabezados markdown (`#`, `##`), sin las columnas de trabajo interno (`Estado`, `Confianza`, etc. — esas son solo para el paso 6). Mismo contenido que el paso 6, reformateado — no vuelve a limpiar la lista, la reconciliación del paso 5b ya debería estar aplicada antes de llegar aquí. Este formato es fijo y no cambia según el canal (Detallado/WhatsApp/Telegram — ver "Formato de salida"). Estructura:
@@ -229,6 +231,8 @@ Compra directa (carnicería/súper):
 ```
 
 **Mantén las dos listas de compra separadas aquí también, sin excepción** — a diferencia de los modos WhatsApp/Telegram (donde "Compra directa" se omite por defecto salvo pedido explícito, ver `formatos-salida.md`), este reporte es el que la familia usa para pedir y comprar de verdad, así que **"Compra directa (carnicería/súper)" siempre va incluida aquí**, nunca se omite por brevedad.
+
+**En el canal web, este reporte final también se muestra con `mostrar_reporte` y `compras`** (mismas reglas que en el paso 6): si el usuario editó cantidades, la tarjeta final ya debe traerlas, y las cantidades de consumo familiar del paso 7 salen de esas mismas líneas.
 
 **La confirmación final (la que dispara la escritura en Notion, paso 7) también va con `AskUserQuestion`** — ej. "¿Confirmas este reporte final?" con opciones "Sí, guarda en Notion" / "Todavía quiero ajustar algo". Igual que en el gate anterior: nunca la pidas como pregunta de texto plano, ni siquiera por ser la última del proceso — es la decisión más importante de toda la corrida (dispara escrituras reales), no la que menos merece una tarjeta clara.
 

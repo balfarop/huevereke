@@ -53,6 +53,48 @@ from .menu_cache.schema import get_connection
 from .notion_direct import create_family_consumption_rows, create_test_notes_page
 
 
+
+_LISTAS_COMPRAS = {"proveedor", "directa"}
+
+
+def normalizar_compras(crudo) -> list[dict]:
+    """Limpia el parámetro `compras` de mostrar_reporte: lista de
+    {insumo, cantidad, lista: proveedor|directa, se_usa_en}. Descarta lo
+    que no tenga nombre y normaliza `lista` (por defecto, proveedor)."""
+    if not isinstance(crudo, list):
+        return []
+    salida = []
+    for item in crudo:
+        if not isinstance(item, dict):
+            continue
+        insumo = str(item.get("insumo") or "").strip()
+        if not insumo:
+            continue
+        lista = str(item.get("lista") or "proveedor").strip().lower()
+        if lista not in _LISTAS_COMPRAS:
+            lista = "directa" if lista.startswith("direct") else "proveedor"
+        salida.append(
+            {
+                "insumo": insumo,
+                "cantidad": str(item.get("cantidad") or "").strip(),
+                "lista": lista,
+                "se_usa_en": str(item.get("se_usa_en") or "").strip(),
+            }
+        )
+    return salida
+
+
+def reporte_sin_compras_editables(args: dict) -> bool:
+    """True si el reporte trae una lista de compras en el texto pero no la
+    mandó estructurada en `compras` (la tarjeta no podría editarla). La usan
+    la herramienta (para pedirle al agente que reenvíe) y drain_messages
+    (para no mostrar esa versión)."""
+    contenido = str(args.get("contenido") or "")
+    if normalizar_compras(args.get("compras")):
+        return False
+    return bool(re.search(r"lista de compras|compra directa", contenido, re.IGNORECASE))
+
+
 def build_conversation_tools_server(session):
     @tool(
         "cerrar_conversacion",
@@ -166,11 +208,57 @@ def build_conversation_tools_server(session):
             "muestro' sin llamar a esta herramienta o escribir el "
             "contenido en tu mensaje. `titulo` es corto (ej. 'Propuesta "
             "ajustada'); `contenido` va en markdown simple (títulos con "
-            "**negrita**, listas con '- ')."
+            "**negrita**, listas con '- '). Si el reporte incluye lista de "
+            "compras, NO la escribas en `contenido`: mándala en `compras` "
+            "(una línea por insumo, con `lista` = proveedor o directa y "
+            "`se_usa_en`), y la tarjeta la muestra con la cantidad editable "
+            "por el usuario. Frutas de consumo familiar incluidas, cada una "
+            "como su línea; si no hay cantidad, `cantidad` va vacía."
         ),
-        {"titulo": str, "contenido": str},
+        {
+            "type": "object",
+            "properties": {
+                "titulo": {"type": "string"},
+                "contenido": {"type": "string"},
+                "compras": {
+                    "type": "array",
+                    "description": (
+                        "Líneas de la lista de compras, una por insumo, para "
+                        "que el usuario edite cada cantidad en la tarjeta."
+                    ),
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "insumo": {"type": "string"},
+                            "cantidad": {"type": "string"},
+                            "lista": {"type": "string", "enum": ["proveedor", "directa"]},
+                            "se_usa_en": {"type": "string"},
+                        },
+                        "required": ["insumo", "cantidad", "lista"],
+                    },
+                },
+            },
+            "required": ["titulo", "contenido"],
+        },
     )
     async def mostrar_reporte(args: dict) -> dict:
+        if reporte_sin_compras_editables(args):
+            return {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": (
+                            "NO se mostró: el reporte menciona la lista de "
+                            "compras pero no enviaste `compras`. Vuelve a "
+                            "llamar mostrar_reporte con el menú en `contenido` "
+                            "(sin repetir las listas de compras ahí) y cada "
+                            "insumo como línea de `compras` {insumo, cantidad, "
+                            "lista: proveedor|directa, se_usa_en}."
+                        ),
+                    }
+                ],
+                "is_error": True,
+            }
         # La tarjeta la manda al navegador drain_messages (agent_service.py)
         # leyendo esta misma llamada, para respetar el orden real de los
         # bloques; acá solo confirmamos.

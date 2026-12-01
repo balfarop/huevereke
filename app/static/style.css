@@ -736,6 +736,134 @@ header {
   margin-bottom: 0.5em;
 }
 
+/* ---------- Lista de compras editable dentro de la tarjeta de reporte ---------- */
+
+.compras-seccion {
+  margin-top: 14px;
+}
+
+.compras-titulo {
+  font-weight: 700;
+  color: var(--accent-navy);
+  margin-bottom: 6px;
+}
+
+.compra-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+}
+
+.compra-row + .compra-row {
+  margin-top: 4px;
+}
+
+.compra-name {
+  flex: 1 1 50%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.compra-uso {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.compra-row.compra-readonly {
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+.compra-qty {
+  flex: 1 1 40%;
+  min-width: 0;
+  padding: 0 8px;
+}
+
+.compra-qty.vacia {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.compra-input {
+  flex: 1 1 40%;
+  min-width: 0;
+  font: inherit;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.compra-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+
+.compra-row.pending {
+  background: rgba(242, 134, 10, 0.12);
+  border-color: var(--accent);
+}
+
+.compra-row.edited {
+  border-color: var(--accent-navy);
+}
+
+.compra-row.edited .compra-input {
+  font-weight: 600;
+  border-color: var(--accent-navy);
+}
+
+.compras-copy {
+  margin-top: 12px;
+  padding: 7px 14px;
+  font: inherit;
+  font-weight: 600;
+  border: 1px solid var(--accent-navy);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--accent-navy);
+  cursor: pointer;
+}
+
+.compras-copy:hover {
+  background: var(--accent-navy);
+  color: var(--panel);
+}
+
+.compras-hint {
+  margin-top: 10px;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.report-card.report-locked .compra-input {
+  background: transparent;
+  border-color: transparent;
+  pointer-events: none;
+}
+
+.report-card.report-locked .compras-hint {
+  display: none;
+}
+
+.report-card.report-replaced {
+  opacity: 0.55;
+}
+
+@media (max-width: 520px) {
+  .compra-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+}
+
 /* ---------- Tarjeta de pregunta interactiva (AskUserQuestion) ---------- */
 
 .msg.question-card {
